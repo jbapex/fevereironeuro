@@ -30,8 +30,17 @@ const SHOT_TYPES = [
 ];
 const STYLE_TAGS = ['clássico', 'formal', 'elegante', 'institucional', 'tecnológico', 'minimalista', 'criativo'];
 
+const toHex6 = (str) => {
+  if (!str || typeof str !== 'string') return '#808080';
+  const s = str.trim().replace(/^#/, '');
+  if (/^[0-9A-Fa-f]{6}$/.test(s)) return '#' + s;
+  if (/^[0-9A-Fa-f]{3}$/.test(s)) return '#' + [...s].map((c) => c + c).join('');
+  return '#808080';
+};
+
 const defaultConfig = () => ({
   user_ai_connection_id: null,
+  subject_enabled: true,
   subject_gender: 'feminino',
   subject_description: '',
   subject_image_urls: [],
@@ -166,7 +175,7 @@ const BuilderPanel = ({ project, config, setConfig, imageConnections, onGenerate
   if (!project) {
     return (
       <div className="p-6 text-muted-foreground text-sm">
-        Selecione ou crie um projeto na barra lateral para configurar o builder.
+        Carregando...
       </div>
     );
   }
@@ -231,41 +240,50 @@ const BuilderPanel = ({ project, config, setConfig, imageConnections, onGenerate
       </div>
 
       <div>
-        <Label>Sujeito principal</Label>
-        <div className="mt-1 flex gap-2 flex-wrap">
-          {(localConfig.subject_image_urls || []).map((url, i) => (
-            <div key={i} className="relative w-16 h-16 rounded overflow-hidden bg-white/10">
-              <img src={url} alt="" className="w-full h-full object-cover" />
-              <button
-                type="button"
-                onClick={(e) => { e.preventDefault(); e.stopPropagation(); removeImage('subject_image_urls', i); }}
-                className="absolute top-0 right-0 z-10 flex items-center justify-center min-w-[36px] min-h-[36px] bg-black/70 hover:bg-black/90 text-white rounded-bl cursor-pointer touch-manipulation"
-                aria-label="Remover imagem do sujeito"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          ))}
-          <label className="w-16 h-16 rounded border border-dashed border-white/30 flex items-center justify-center cursor-pointer hover:bg-white/5">
-            <Upload className="h-5 w-5 text-muted-foreground" />
-            <input type="file" accept="image/*" className="hidden" multiple onChange={(e) => handleUpload('subject', e.target.files)} />
-          </label>
+        <div className="flex items-center justify-between">
+          <Label>Sujeito principal</Label>
+          <Switch checked={!!localConfig.subject_enabled} onCheckedChange={(v) => update('subject_enabled', v)} />
         </div>
-        <Select value={localConfig.subject_gender || 'feminino'} onValueChange={(v) => update('subject_gender', v)}>
-          <SelectTrigger className="mt-2 bg-white/5 border-white/20 text-white">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="bg-gray-800 text-white">
-            <SelectItem value="feminino">Feminino</SelectItem>
-            <SelectItem value="masculino">Masculino</SelectItem>
-          </SelectContent>
-        </Select>
-        <Textarea placeholder="Descrição pose/roupa" value={localConfig.subject_description || ''} onChange={(e) => update('subject_description', e.target.value)} className="mt-2 bg-white/5 border-white/20 text-white min-h-[60px]" />
+        <p className="text-xs text-muted-foreground mt-1">Desativado: imagem sem pessoas.</p>
+        {localConfig.subject_enabled && (
+          <>
+            <div className="mt-1 flex gap-2 flex-wrap">
+              {(localConfig.subject_image_urls || []).map((url, i) => (
+                <div key={i} className="relative w-16 h-16 rounded overflow-hidden bg-white/10">
+                  <img src={url} alt="" className="w-full h-full object-cover" />
+                  <button
+                    type="button"
+                    onClick={(e) => { e.preventDefault(); e.stopPropagation(); removeImage('subject_image_urls', i); }}
+                    className="absolute top-0 right-0 z-10 flex items-center justify-center min-w-[36px] min-h-[36px] bg-black/70 hover:bg-black/90 text-white rounded-bl cursor-pointer touch-manipulation"
+                    aria-label="Remover imagem do sujeito"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+              <label className="w-16 h-16 rounded border border-dashed border-white/30 flex items-center justify-center cursor-pointer hover:bg-white/5">
+                <Upload className="h-5 w-5 text-muted-foreground" />
+                <input type="file" accept="image/*" className="hidden" multiple onChange={(e) => handleUpload('subject', e.target.files)} />
+              </label>
+            </div>
+            <Select value={localConfig.subject_gender || 'feminino'} onValueChange={(v) => update('subject_gender', v)}>
+              <SelectTrigger className="mt-2 bg-white/5 border-white/20 text-white">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="bg-gray-800 text-white">
+                <SelectItem value="feminino">Feminino</SelectItem>
+                <SelectItem value="masculino">Masculino</SelectItem>
+              </SelectContent>
+            </Select>
+            <Textarea placeholder="Descrição pose/roupa" value={localConfig.subject_description || ''} onChange={(e) => update('subject_description', e.target.value)} className="mt-2 bg-white/5 border-white/20 text-white min-h-[60px]" />
+          </>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-2">
         <div>
-          <Label>Quantidade (1-5)</Label>
+          <Label>Quantidade de sujeitos (1-5)</Label>
+          <p className="text-xs text-muted-foreground mt-0.5">Nº de pessoas na imagem.</p>
           <Select value={String(localConfig.quantity || 1)} onValueChange={(v) => update('quantity', parseInt(v, 10))}>
             <SelectTrigger className="mt-1 bg-white/5 border-white/20 text-white">
               <SelectValue />
@@ -376,10 +394,33 @@ const BuilderPanel = ({ project, config, setConfig, imageConnections, onGenerate
 
       <div>
         <Label>Cores e iluminação</Label>
-        <div className="grid grid-cols-3 gap-2 mt-2">
-          <div><Label className="text-xs">Ambiente</Label><Input type="text" placeholder="#hex" value={localConfig.ambient_color || ''} onChange={(e) => update('ambient_color', e.target.value)} className="bg-white/5 border-white/20 text-white h-8" /></div>
-          <div><Label className="text-xs">Recorte</Label><Input type="text" placeholder="#hex" value={localConfig.rim_light_color || ''} onChange={(e) => update('rim_light_color', e.target.value)} className="bg-white/5 border-white/20 text-white h-8" /></div>
-          <div><Label className="text-xs">Preenchimento</Label><Input type="text" placeholder="#hex" value={localConfig.fill_light_color || ''} onChange={(e) => update('fill_light_color', e.target.value)} className="bg-white/5 border-white/20 text-white h-8" /></div>
+        <p className="text-xs text-muted-foreground mt-1">Escolha pela paleta ou digite o código/descrição.</p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2">
+          {[
+            { key: 'ambient_color', label: 'Ambiente' },
+            { key: 'rim_light_color', label: 'Recorte' },
+            { key: 'fill_light_color', label: 'Preenchimento' },
+          ].map(({ key, label }) => (
+            <div key={key} className="flex flex-col gap-1">
+              <Label className="text-xs">{label}</Label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="color"
+                  value={toHex6(localConfig[key])}
+                  onChange={(e) => update(key, e.target.value)}
+                  className="w-10 h-8 rounded border border-white/20 bg-white/5 cursor-pointer shrink-0 [&::-webkit-color-swatch-wrapper]:p-0.5 [&::-webkit-color-swatch]:border-0 [&::-moz-color-swatch]:border-0"
+                  title="Selecionar cor"
+                />
+                <Input
+                  type="text"
+                  placeholder="#hex ou descrição"
+                  value={localConfig[key] || ''}
+                  onChange={(e) => update(key, e.target.value)}
+                  className="flex-1 min-w-0 bg-white/5 border-white/20 text-white h-8"
+                />
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 

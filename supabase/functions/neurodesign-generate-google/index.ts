@@ -8,9 +8,23 @@ const corsHeaders = {
 
 function buildPrompt(config: Record<string, unknown>): string {
   const parts: string[] = [];
-  const gender = config.subject_gender === "masculino" ? "homem" : config.subject_gender === "feminino" ? "mulher" : "";
-  const subjectDesc = (config.subject_description as string)?.trim() || "";
-  if (gender || subjectDesc) parts.push(`Sujeito principal: ${[gender, subjectDesc].filter(Boolean).join(", ")}.`);
+  const subjectOff = config.subject_enabled === false || config.subject_enabled === "false";
+  const textOff = config.text_enabled === false || config.text_enabled === "false";
+
+  if (subjectOff) {
+    parts.push("OBRIGATÓRIO: Não incluir pessoas, rostos ou figuras humanas na imagem. Imagem totalmente sem sujeito/pessoa.");
+  }
+  if (textOff) {
+    parts.push("OBRIGATÓRIO: Não incluir texto, títulos, slogans ou botões na imagem. Imagem apenas visual, sem nenhuma escrita.");
+  }
+
+  if (!subjectOff) {
+    const numSubjects = Math.min(Math.max(Number(config.quantity) || 1, 1), 5);
+    parts.push(`A imagem deve conter exatamente ${numSubjects} ${numSubjects === 1 ? "sujeito/pessoa" : "sujeitos/pessoas"}.`);
+    const gender = config.subject_gender === "masculino" ? "homem" : config.subject_gender === "feminino" ? "mulher" : "";
+    const subjectDesc = (config.subject_description as string)?.trim() || "";
+    if (gender || subjectDesc) parts.push(`Sujeito principal: ${[gender, subjectDesc].filter(Boolean).join(", ")}.`);
+  }
   const niche = (config.niche_project as string)?.trim();
   if (niche) parts.push(`Contexto/nicho: ${niche}. Objetivo: criativo de marca/ads.`);
   const env = (config.environment as string)?.trim();
@@ -21,7 +35,20 @@ function buildPrompt(config: Record<string, unknown>): string {
   const layoutPos = config.layout_position as string;
   if (shot) parts.push(`Enquadramento: ${shot}.`);
   if (layoutPos) parts.push(`Posição do sujeito: ${layoutPos}.`);
-  if (config.text_enabled) parts.push("Espaço reservado para texto.");
+  if (!textOff && config.text_enabled) {
+    parts.push("Espaço reservado para texto na composição.");
+    const h1 = (config.headline_h1 as string)?.trim() || "";
+    const h2 = (config.subheadline_h2 as string)?.trim() || "";
+    const cta = (config.cta_button_text as string)?.trim() || "";
+    const textParts: string[] = [];
+    if (h1) textParts.push(`Título principal: "${h1}"`);
+    if (h2) textParts.push(`Subtítulo: "${h2}"`);
+    if (cta) textParts.push(`Texto do botão CTA: "${cta}"`);
+    if (textParts.length) parts.push("Obrigatório incluir na imagem exatamente estes textos: " + textParts.join(". ") + ".");
+    const textPos = (config.text_position as string)?.trim();
+    if (textPos) parts.push(`Posição do bloco de texto na imagem: ${textPos}.`);
+    if (config.text_gradient) parts.push("Aplicar degradê no texto.");
+  }
   const attrs = (config.visual_attributes as Record<string, unknown>) || {};
   const tags = Array.isArray(attrs.style_tags) ? attrs.style_tags : [];
   if (tags.length) parts.push(`Estilo: ${tags.join(", ")}.`);
@@ -47,7 +74,7 @@ function buildPrompt(config: Record<string, unknown>): string {
   const logoUrl = (config.logo_url as string)?.trim();
   if (logoUrl) parts.push("Inclua a logo anexa na arte, em posição visível e adequada (ex.: canto inferior, junto ao texto ou à marca).");
   const dims = (config.dimensions as string) || "1:1";
-  parts.push(`Formato: ${dims}. Safe area para texto.`);
+  parts.push(textOff ? `Formato: ${dims}.` : `Formato: ${dims}. Safe area para texto.`);
   if ((config.additional_prompt as string)?.trim()) parts.push((config.additional_prompt as string).trim());
   return parts.filter(Boolean).join(" ");
 }
@@ -59,6 +86,8 @@ const STYLE_REFERENCE_INSTRUCTION =
   "Copie o estilo das imagens de referência anexas. A imagem gerada deve ser semelhante ao estilo enviado: reproduza cores, iluminação, composição e estética visual. ";
 
 const LOGO_INSTRUCTION = "Inclua a logo anexa na arte, em posição visível e adequada (ex.: canto inferior, junto ao texto ou à marca). ";
+
+const SCENARIO_INSTRUCTION = "Use as imagens de cenário anexas como referência para o ambiente/fundo da imagem. O cenário da arte deve ser inspirado ou reproduzir o ambiente dessas fotos. ";
 
 type Conn = { id: number; user_id: string; provider: string; api_key: string; api_url: string; default_model: string | null };
 
@@ -93,7 +122,8 @@ async function generateWithGoogleGemini(
   subjectImageUrls: string[] = [],
   styleReferenceUrls: string[] = [],
   styleInstruction?: string,
-  logoUrl?: string
+  logoUrl?: string,
+  scenarioPhotoUrls: string[] = []
 ): Promise<{ url: string }[]> {
   const baseUrl = conn.api_url.replace(/\/$/, "");
   const model = conn.default_model || "gemini-2.5-flash-image";
@@ -102,6 +132,7 @@ async function generateWithGoogleGemini(
   let textPrompt = prompt;
   if (subjectImageUrls.length > 0) textPrompt = SUBJECT_FACE_INSTRUCTION + textPrompt;
   if (styleReferenceUrls.length > 0) textPrompt = (styleInstruction || STYLE_REFERENCE_INSTRUCTION) + textPrompt;
+  if (scenarioPhotoUrls.length > 0) textPrompt = SCENARIO_INSTRUCTION + textPrompt;
   if (logoUrl?.trim()) textPrompt = LOGO_INSTRUCTION + textPrompt;
   const contentParts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [];
   if (subjectImageUrls.length > 0) {
@@ -113,6 +144,12 @@ async function generateWithGoogleGemini(
   if (styleReferenceUrls.length > 0) {
     for (const styleUrl of styleReferenceUrls.slice(0, 3)) {
       const img = await fetchImageAsBase64(styleUrl);
+      if (img) contentParts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
+    }
+  }
+  if (scenarioPhotoUrls.length > 0) {
+    for (const scenarioUrl of scenarioPhotoUrls.slice(0, 3)) {
+      const img = await fetchImageAsBase64(scenarioUrl);
       if (img) contentParts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
     }
   }
@@ -205,11 +242,14 @@ serve(async (req) => {
       return new Response(JSON.stringify({ error: "Conexão de imagem não encontrada ou inválida. Verifique em Configurações → Minha IA." }), { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
-    const quantity = Math.min(Math.max(Number(config.quantity) || 1, 1), 5);
     const prompt = buildPrompt(config);
-    const subjectImageUrls: string[] = Array.isArray(config.subject_image_urls)
-      ? (config.subject_image_urls as string[]).filter((u): u is string => typeof u === "string" && u.length > 0).slice(0, 2)
-      : [];
+    const quantity = 1;
+    const subjectOff = config.subject_enabled === false || config.subject_enabled === "false";
+    const subjectImageUrls: string[] = subjectOff
+      ? []
+      : Array.isArray(config.subject_image_urls)
+        ? (config.subject_image_urls as string[]).filter((u): u is string => typeof u === "string" && u.length > 0).slice(0, 2)
+        : [];
     const styleReferenceUrls: string[] = Array.isArray(config.style_reference_urls)
       ? (config.style_reference_urls as string[]).filter((u): u is string => typeof u === "string" && u.length > 0).slice(0, 3)
       : [];
@@ -224,6 +264,10 @@ serve(async (req) => {
       ? "Das imagens de referência anexas (na ordem): " + perRefParts.join(" ") + " A imagem gerada deve ser semelhante ao estilo enviado. "
       : undefined;
     const logoUrl = (config.logo_url && typeof config.logo_url === "string" && config.logo_url.trim()) ? config.logo_url.trim() : undefined;
+    const useScenarioPhotos = config.use_scenario_photos === true || config.use_scenario_photos === "true";
+    const scenarioPhotoUrls: string[] = useScenarioPhotos && Array.isArray(config.scenario_photo_urls)
+      ? (config.scenario_photo_urls as string[]).filter((u): u is string => typeof u === "string" && u.length > 0).slice(0, 3)
+      : [];
 
     const runInsert = {
       project_id: projectId,
@@ -248,7 +292,8 @@ serve(async (req) => {
         subjectImageUrls,
         styleReferenceUrls,
         styleInstruction,
-        logoUrl
+        logoUrl,
+        scenarioPhotoUrls
       );
     } catch (apiErr) {
       await supabase.from("neurodesign_generation_runs").update({ error_message: String(apiErr), completed_at: new Date().toISOString() }).eq("id", run.id);

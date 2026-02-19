@@ -360,7 +360,7 @@ const PreviewPanel = ({ project, user, selectedImage, images, isGenerating, isRe
         {/* Criações deste projeto: grid que desce para baixo, sem ultrapassar a largura da tela */}
         {images.length > 0 && (
           <div className="mt-6 pt-4 border-t border-white/10 min-w-0">
-            <p className="text-xs text-muted-foreground font-medium mb-3">Criações deste projeto</p>
+            <p className="text-xs text-muted-foreground font-medium mb-3">Suas criações</p>
             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-3">
               {images.map((img) => {
                 const url = img.url || img.thumbnail_url;

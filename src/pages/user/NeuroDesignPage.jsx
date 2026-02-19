@@ -9,7 +9,7 @@ import {
   Dialog,
   DialogContent,
 } from '@/components/ui/dialog';
-import { FolderOpen, PanelLeft } from 'lucide-react';
+import { Menu, PanelLeft } from 'lucide-react';
 import NeuroDesignSidebar from '@/components/neurodesign/NeuroDesignSidebar';
 import BuilderPanel from '@/components/neurodesign/BuilderPanel';
 import PreviewPanel from '@/components/neurodesign/PreviewPanel';
@@ -19,7 +19,7 @@ import NeuroDesignErrorBoundary from '@/components/neurodesign/NeuroDesignErrorB
 const NeuroDesignPage = () => {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [view, setView] = useState('explore');
+  const [view, setView] = useState('create');
   const [projects, setProjects] = useState([]);
   const [selectedProject, setSelectedProject] = useState(null);
   const [currentConfig, setCurrentConfig] = useState(null);
@@ -39,7 +39,7 @@ const NeuroDesignPage = () => {
   const [builderDrawerOpen, setBuilderDrawerOpen] = useState(false);
 
   const fetchProjects = useCallback(async () => {
-    if (!user) return;
+    if (!user) return null;
     try {
       const { data, error } = await supabase
         .from('neurodesign_projects')
@@ -49,12 +49,15 @@ const NeuroDesignPage = () => {
       if (error) {
         toast({ title: 'Erro ao carregar projetos', description: error.message, variant: 'destructive' });
         setProjects([]);
-        return;
+        return [];
       }
-      setProjects(data || []);
+      const list = data || [];
+      setProjects(list);
+      return list;
     } catch (e) {
       toast({ title: 'Erro ao carregar projetos', description: e?.message || 'Tabela pode não existir. Execute o SQL do NeuroDesign no Supabase.', variant: 'destructive' });
       setProjects([]);
+      return [];
     }
   }, [user, toast]);
 
@@ -115,10 +118,35 @@ const NeuroDesignPage = () => {
   }, [toast]);
 
   useEffect(() => {
-    fetchProjects();
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      const list = await fetchProjects();
+      if (cancelled || !user) return;
+      if (list && list.length > 0) {
+        setSelectedProject((prev) => (prev && list.some((p) => p.id === prev.id) ? prev : list[0]));
+      } else {
+        try {
+          const { data, error } = await supabase
+            .from('neurodesign_projects')
+            .insert({ name: 'Minha Galeria', owner_user_id: user.id })
+            .select()
+            .single();
+          if (cancelled || error) return;
+          setProjects([data]);
+          setSelectedProject(data);
+        } catch (_e) {
+          if (!cancelled) toast({ title: 'Erro ao criar galeria', variant: 'destructive' });
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [user, fetchProjects, toast]);
+
+  useEffect(() => {
     fetchImageConnections();
     fetchLlmConnections();
-  }, [fetchProjects, fetchImageConnections, fetchLlmConnections]);
+  }, [fetchImageConnections, fetchLlmConnections]);
 
   useEffect(() => {
     if (selectedProject) {
@@ -159,16 +187,13 @@ const NeuroDesignPage = () => {
       if (data?.error) throw new Error(data.error);
       const newImages = data?.images;
       if (newImages?.length) {
+        const withIds = newImages.map((img, i) => ({ ...img, id: img.id || `temp-${i}`, run_id: img.run_id || data.runId, project_id: selectedProject.id }));
+        setImages((prev) => [...withIds, ...prev]);
+        setSelectedImage(withIds[0]);
         await fetchRuns(selectedProject.id);
         await fetchImages(selectedProject.id);
         const { data: imgList } = await supabase.from('neurodesign_generated_images').select('*').eq('project_id', selectedProject.id).order('created_at', { ascending: false });
-        if (imgList?.length) {
-          setSelectedImage(imgList[0]);
-        } else {
-          const withIds = newImages.map((img, i) => ({ ...img, id: img.id || `temp-${i}`, run_id: img.run_id || data.runId, project_id: selectedProject.id }));
-          setImages((prev) => [...withIds, ...prev]);
-          setSelectedImage(withIds[0]);
-        }
+        if (imgList?.length) setSelectedImage(imgList[0]);
         toast({ title: 'Imagens geradas com sucesso!' });
       } else {
         toast({ title: 'Geração concluída', description: `Nenhuma imagem retornada. Verifique se a Edge Function ${fnName} está publicada no Supabase.`, variant: 'destructive' });
@@ -256,7 +281,7 @@ const NeuroDesignPage = () => {
   };
 
   const NEURODESIGN_FILL_ALLOWED_KEYS = new Set([
-    'subject_gender', 'subject_description', 'niche_project', 'environment',
+    'subject_enabled', 'subject_gender', 'subject_description', 'niche_project', 'environment',
     'shot_type', 'layout_position', 'dimensions', 'text_enabled', 'headline_h1',
     'subheadline_h2', 'cta_button_text', 'text_position', 'text_gradient',
     'visual_attributes', 'ambient_color', 'rim_light_color', 'fill_light_color',
@@ -285,6 +310,7 @@ const NeuroDesignPage = () => {
     const systemPrompt = `Você é um assistente que extrai dados estruturados de briefs criativos para preencher um formulário de geração de imagem (NeuroDesign).
 Responda APENAS com um único objeto JSON válido, sem markdown, sem texto antes ou depois. Use apenas as chaves que conseguir inferir do texto; omita as que não fizerem sentido.
 Regras:
+- subject_enabled: boolean. Se false, o brief pede imagem SEM pessoas/sujeito; se true ou omitido, pode ter pessoa
 - subject_gender: "masculino" ou "feminino"
 - subject_description: string (descrição do sujeito/pose/roupa)
 - niche_project: string (nicho ou contexto do projeto)
@@ -345,7 +371,7 @@ Regras:
           if (typeof value.blur_enabled === 'boolean') next.blur_enabled = value.blur_enabled;
           if (typeof value.lateral_gradient_enabled === 'boolean') next.lateral_gradient_enabled = value.lateral_gradient_enabled;
           sanitized[key] = next;
-        } else if (key === 'text_enabled' || key === 'text_gradient' || key === 'floating_elements_enabled') {
+        } else if (key === 'subject_enabled' || key === 'text_enabled' || key === 'text_gradient' || key === 'floating_elements_enabled') {
           sanitized[key] = Boolean(value);
         } else if (typeof value === 'string' || typeof value === 'number') {
           sanitized[key] = value;
@@ -387,10 +413,6 @@ Regras:
           <NeuroDesignSidebar
             view={view}
             setView={setView}
-            projects={projects}
-            selectedProject={selectedProject}
-            setSelectedProject={setSelectedProject}
-            onRefreshProjects={fetchProjects}
           />
         )}
         <main className="flex-1 flex flex-col min-w-0 overflow-hidden min-h-0">
@@ -402,8 +424,8 @@ Regras:
                 className="border-white/20 text-white hover:bg-white/10"
                 onClick={() => setSidebarDrawerOpen(true)}
               >
-                <FolderOpen className="h-4 w-4 mr-1" />
-                Projetos
+                <Menu className="h-4 w-4 mr-1" />
+                Menu
               </Button>
               {view === 'create' && (
                 <Button
@@ -461,11 +483,6 @@ Regras:
               />
             </div>
           )}
-          {view === 'explore' && (
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 flex items-center justify-center text-muted-foreground min-h-0">
-              <p className="text-center">Selecione um projeto na barra lateral ou crie um novo e use &quot;Criar&quot; para começar.</p>
-            </div>
-          )}
         </main>
       </div>
 
@@ -478,10 +495,6 @@ Regras:
           <NeuroDesignSidebar
             view={view}
             setView={setView}
-            projects={projects}
-            selectedProject={selectedProject}
-            setSelectedProject={setSelectedProject}
-            onRefreshProjects={fetchProjects}
             onCloseDrawer={() => setSidebarDrawerOpen(false)}
             wrapperClassName="w-full h-full border-0 bg-transparent flex flex-col"
           />
